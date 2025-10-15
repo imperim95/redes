@@ -1,0 +1,19 @@
+# Red interna Samba 4
+authoritative;
+#option netbios-name-servers 172.18.0.1;
+option domain-name-servers 172.18.0.1;
+option ntp-servers 172.18.0.1;
+option domain-name "fpmislata.fp";
+option domain-search "fpmislata.fp";
+default-lease-time 600;
+max-lease-time 7200;
+adaptive-lease-time-threshold 70;
+log-facility local7;
+# Las concesiones antiguas las liberamos al tomar las nuevas
+one-lease-per-client on;
+# UTC+1. Esto afecta al fichero de leases. Por defecto lo hace en UTC
+option time-offset 3600;
+# Por encima de 199 y por debajo de 10 lo dejamos para IP estática
+subnet 172.18.0.0 netmask 255.255.0.0 {
+range 172.18.0.10 172.18.0.199;
+option routers 172.18.0.1;
