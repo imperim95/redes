@@ -1,19 +1,137 @@
-# Red interna Samba 4
+# =====================================================================================
+# CONFIGURACIÓN GLOBAL
+# Opciones aplicadas a todas las subredes y clientes a menos que se reescriban
+# =====================================================================================
+
+# Requisito: Tiempo de concesión (leasing) de 18 horas (64800 segundos)[cite: 89, 66].
+default-lease-time 64800; 
+# Requisito: Tiempo máximo de concesión no debe superar las 24 horas (86400 segundos)[cite: 66].
+max-lease-time 86400;
+
+# Se declara como servidor DHCP principal (autoritario) para esta red.
 authoritative;
-#option netbios-name-servers 172.18.0.1;
-option domain-name-servers 172.18.0.1;
-option ntp-servers 172.18.0.1;
-option domain-name "fpmislata.fp";
-option domain-search "fpmislata.fp";
-default-lease-time 600;
-max-lease-time 7200;
-adaptive-lease-time-threshold 70;
+
+# Opciones de DNS dinámico (desactivadas para esta configuración básica)
+ddns-update-style none;
 log-facility local7;
-# Las concesiones antiguas las liberamos al tomar las nuevas
-one-lease-per-client on;
-# UTC+1. Esto afecta al fichero de leases. Por defecto lo hace en UTC
-option time-offset 3600;
-# Por encima de 199 y por debajo de 10 lo dejamos para IP estática
-subnet 172.18.0.0 netmask 255.255.0.0 {
-range 172.18.0.10 172.18.0.199;
-option routers 172.18.0.1;
+
+# Opciones generales (ajusta el nombre del dominio a tu entorno)
+option domain-name "tolovendo.es";
+
+# =====================================================================================
+# CLASES DE CLIENTES
+# Secciones para clasificar dispositivos y aplicar políticas específicas
+# =====================================================================================
+
+# 1. Clase para la identificación de teléfonos móviles [cite: 86]
+# Se asume que los primeros 3 bytes de la MAC son, por ejemplo, 00:11:22
+class "moviles-limpieza" {
+    # Coincide con los primeros 3 bytes del hardware (MAC)
+    match if substring (hardware, 1, 3) = 00:11:22; # Reemplaza con los 3 bytes reales
+}
+
+# 2. Clase para bloquear modelos vulnerables de teléfonos [cite: 87]
+# El cuarto byte permite identificar el modelo[cite: 67].
+# Se asume que el modelo vulnerable tiene el cuarto byte 'A1' (ejemplo).
+class "modelo-bloqueado" {
+    # Coincide si el cuarto byte del hardware (MAC) es A1 (ejemplo: 00:11:22:A1:XX:XX)
+    match if substring (hardware, 4, 1) = A1; # Reemplaza 'A1' con el 4to byte del modelo a bloquear
+    # Política de denegación: Los miembros de esta clase no recibirán una dirección IP.
+    deny members; 
+}
+
+# =====================================================================================
+# RESERVA IP FIJA PARA EL DIRECTOR
+# Requisito: IP Fija 192.168.1.100 y DNS 8.8.8.8 [cite: 53]
+# Se ubica en la subred 192.168.1.0/24 (Marketing/Windows) por ser un equipo ejecutivo.
+# =====================================================================================
+
+host director-ejecutivo {
+    # Sustituye la dirección MAC por la REAL del equipo del director
+    hardware ethernet AA:BB:CC:DD:EE:FF; 
+    fixed-address 192.168.1.100;
+    option domain-name-servers 8.8.8.8;
+}
+
+# =====================================================================================
+# SUBRED 1: 192.168.1.0/24 (Marketing - Windows y Móviles)
+# =====================================================================================
+
+subnet 192.168.1.0 netmask 255.255.255.0 {
+    # Puerta de enlace (Gateway) para la subred 192.168.1.0
+    option routers 192.168.1.1; 
+    
+    # ---------------------------------------------------------------------------------
+    # POOL 1: PCs de Marketing (Windows) - 10 equipos
+    # Rango: .10 a .19
+    # Requisito: DNS 8.8.8.8 [cite: 60]
+    pool {
+        # Se restringe el rango de asignación para los 10 equipos [cite: 63]
+        range 192.168.1.10 192.168.1.19; 
+        option domain-name-servers 8.8.8.8;
+        # Considera usar 'allow members of "windows-client"' si puedes clasificar por user-class.
+    }
+    # ---------------------------------------------------------------------------------
+    
+    # ---------------------------------------------------------------------------------
+    # POOL 2: Teléfonos Móviles - 10 equipos
+    # Rango: .20 a .29
+    # Requisito: Pueden usar cualquiera de los dos DNS [cite: 62]
+    pool {
+        # Rango de IPs para los 10 móviles
+        range 192.168.1.20 192.168.1.29;
+        
+        # Se permite la asignación solo a los miembros de la clase "moviles-limpieza"
+        allow members of "moviles-limpieza";
+        # Se deniega la asignación a los miembros de la clase "modelo-bloqueado"
+        deny members of "modelo-bloqueado"; 
+        
+        # Se usan ambos DNS públicos (cumple con "pueden utilizar cualquiera")
+        option domain-name-servers 8.8.8.8, 4.4.4.4; 
+    }
+    # ---------------------------------------------------------------------------------
+
+}
+
+# =====================================================================================
+# SUBRED 2: 192.168.2.0/24 (Administración - Linux)
+# =====================================================================================
+
+subnet 192.168.2.0 netmask 255.255.255.0 {
+    # Puerta de enlace (Gateway) para la subred 192.168.2.0
+    option routers 192.168.2.1; 
+    
+    # ---------------------------------------------------------------------------------
+    # POOL 3: PCs de Administración (Linux) - 10 equipos
+    # Rango: .10 a .19
+    # Requisito: DNS 4.4.4.4 [cite: 61]
+    pool {
+        # Se restringe el rango de asignación para los 10 equipos [cite: 63]
+        range 192.168.2.10 192.168.2.19;
+        option domain-name-servers 4.4.4.4;
+        # Considera usar 'allow members of "linux-client"' si puedes clasificar por user-class.
+    }
+    # ---------------------------------------------------------------------------------
+}
+
+# =====================================================================================
+# ALTA DISPONIBILIDAD (FAILOVER)
+# Implementación de la solución de tolerancia a fallos (opcional, según la práctica) [cite: 94]
+# *DEBE* tener su propia llave secreta y un peer (servidor secundario).
+# =====================================================================================
+
+# failover peer "dhcp-failover" {
+#     primary; # O secondary, según el rol de este servidor
+#     address 192.168.1.5; # IP de este servidor
+#     port 647;
+#     peer address 192.168.1.6; # IP del servidor de respaldo (peer)
+#     peer port 847;
+#     max-response-delay 60;
+#     max-unacked-updates 10;
+#     load balance max seconds 3;
+#     mclt 1800; # Maximum Client Lead Time (30 minutos)
+#     split 128; # División del pool (load-balancing) o no si es activo-pasivo
+# }
+
+# # En la sección subnet 192.168.X.0, añadir:
+# # failover peer "dhcp-failover";
